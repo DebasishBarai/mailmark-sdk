@@ -1,7 +1,7 @@
 {
-  "name": "remindme-sdk",
+  "name": "mailmark-sdk",
   "version": "0.1.5",
-  "description": "Official Node.js SDK for the RemindMe transactional email API",
+  "description": "Official Node.js SDK for the Mailmark transactional email API",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",

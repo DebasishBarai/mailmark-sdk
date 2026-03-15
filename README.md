@@ -1,39 +1,39 @@
-# remindme
+# mailmark
 
-Official Node.js SDK for the [RemindMe](https://remindme.me) transactional email API.
+Official Node.js SDK for the [Mailmark](https://mailmark.dev) transactional email API.
 
 ## Installation
 
 ```bash
-bun add remindme-sdk
+bun add mailmark-sdk
 # or
-pnpm add remindme-sdk
+pnpm add mailmark-sdk
 # or
-npm install remindme-sdk
+npm install mailmark-sdk
 ```
 
 ## Quick Start
 
 ```ts
-import { RemindMe } from 'remindme-sdk';
+import { Mailmark } from 'mailmark-sdk';
 
-const client = new RemindMe('dm_live_your_api_key');
+const client = new Mailmark('dm_live_your_api_key');
 
 await client.send({
   from: 'hello@yourdomain.com',
   to: ['recipient@example.com'],
-  subject: 'Hello from RemindMe',
-  html: '<h1>Hello!</h1><p>This email was sent via the RemindMe API.</p>',
+  subject: 'Hello from Mailmark',
+  html: '<h1>Hello!</h1><p>This email was sent via the Mailmark API.</p>',
 });
 ```
 
 ## API Reference
 
-### `new RemindMe(apiKey, options?)`
+### `new Mailmark(apiKey, options?)`
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `apiKey` | `string` | Your API key from the RemindMe Developer dashboard |
+| `apiKey` | `string` | Your API key from the Mailmark Developer dashboard |
 | `options.baseUrl` | `string` | Override the API base URL (for self-hosted instances) |
 
 ---
@@ -156,7 +156,7 @@ await client.send({
   from: 'hello@yourdomain.com',
   to: ['alice@example.com', 'bob@example.com'],
   subject: 'Our newsletter',
-  html: '<p>This month in RemindMe...</p>',
+  html: '<p>This month in Mailmark...</p>',
   type: 'campaign',
 });
 
@@ -193,19 +193,19 @@ await client.send({
 
 ## Error Handling
 
-All API errors throw a `RemindMeError` with:
+All API errors throw a `MailmarkError` with:
 
 - `.message` — human-readable error description
 - `.status` — HTTP status code
 - `.response` — parsed response body
 
 ```ts
-import { RemindMe, RemindMeError } from 'remindme-sdk';
+import { Mailmark, MailmarkError } from 'mailmark-sdk';
 
 try {
   await client.send({ ... });
 } catch (err) {
-  if (err instanceof RemindMeError) {
+  if (err instanceof MailmarkError) {
     console.error(err.status, err.message);
   }
 }
@@ -217,11 +217,11 @@ try {
 
 ```bash
 # List mailboxes
-curl https://api.remindme.me/v1/mailboxes \
+curl https://api.mailmark.dev/v1/mailboxes \
   -H "Authorization: Bearer dm_live_your_key"
 
 # Send email
-curl -X POST https://api.remindme.me/v1/send \
+curl -X POST https://api.mailmark.dev/v1/send \
   -H "Authorization: Bearer dm_live_your_key" \
   -H "Content-Type: application/json" \
   -d '{"from":"hello@yourdomain.com","to":["recipient@example.com"],"subject":"Hello","html":"<p>Hello!</p>"}'

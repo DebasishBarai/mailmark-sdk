@@ -80,34 +80,34 @@ export interface UpdateSenderGroupOptions {
   mailboxes?: string[] | "all";
 }
 
-export interface RemindMeOptions {
+export interface MailmarkOptions {
   /** Override the default API base URL. Useful for self-hosted instances. */
   baseUrl?: string;
 }
 
 // ─── Error ────────────────────────────────────────────────────────────────────
 
-export class RemindMeError extends Error {
+export class MailmarkError extends Error {
   constructor(
     message: string,
     public readonly status: number,
     public readonly response: unknown
   ) {
     super(message);
-    this.name = "RemindMeError";
+    this.name = "MailmarkError";
   }
 }
 
 // ─── Client ───────────────────────────────────────────────────────────────────
 
-const DEFAULT_BASE_URL = "https://api.remindme.me";
+const DEFAULT_BASE_URL = "https://api.mailmark.dev";
 
-export class RemindMe {
+export class Mailmark {
   private readonly apiKey: string;
   private readonly baseUrl: string;
 
-  constructor(apiKey: string, options: RemindMeOptions = {}) {
-    if (!apiKey) throw new Error("RemindMe API key is required");
+  constructor(apiKey: string, options: MailmarkOptions = {}) {
+    if (!apiKey) throw new Error("Mailmark API key is required");
     this.apiKey = apiKey;
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, "");
   }
@@ -125,7 +125,7 @@ export class RemindMe {
     const data = (await res.json()) as Record<string, unknown>;
 
     if (!res.ok) {
-      throw new RemindMeError(
+      throw new MailmarkError(
         (data.error as string) ?? `Request failed with status ${res.status}`,
         res.status,
         data
@@ -225,4 +225,4 @@ export class RemindMe {
   }
 }
 
-export default RemindMe;
+export default Mailmark;
