@@ -136,6 +136,159 @@ await client.deleteSenderGroup('group_id');
 
 ---
 
+### Emails
+
+#### `client.listEmails(options?)`
+
+List emails for a mailbox. Defaults to the first mailbox's inbox, 50 results.
+
+```ts
+const emails = await client.listEmails({
+  mailbox: 'hello@yourdomain.com',
+  folder: 'inbox',
+  limit: 25,
+});
+// [{ id, messageId, from, to, subject, snippet, folder, date, read, starred, ... }]
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `mailbox` | `string` | First mailbox | Mailbox address to list emails for |
+| `folder` | `"inbox" \| "sent" \| "outbox" \| "drafts" \| "trash"` | `"inbox"` | Folder to list |
+| `limit` | `number` | `50` | Max results (up to 100) |
+
+#### `client.getEmail(id)`
+
+Get a single email by ID, including cc, bcc, and s3Key.
+
+```ts
+const email = await client.getEmail('emails:abc123');
+```
+
+#### `client.deleteEmail(id)`
+
+Delete an email. First call moves to trash; second call permanently deletes.
+
+```ts
+await client.deleteEmail('emails:abc123');
+// { moved: "trash" } or { deleted: true }
+```
+
+---
+
+### Contacts
+
+#### `client.listContacts()`
+
+Returns all contacts for the authenticated user.
+
+```ts
+const contacts = await client.listContacts();
+// [{ id, email, name }, ...]
+```
+
+#### `client.createContact(options)`
+
+Create or update a contact.
+
+```ts
+await client.createContact({
+  email: 'jane@example.com',
+  name: 'Jane Smith',
+});
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `email` | `string` | Yes | Contact email address |
+| `name` | `string` | Yes | Contact display name |
+
+#### `client.deleteContact(id)`
+
+Delete a contact by ID.
+
+```ts
+await client.deleteContact('contacts:abc123');
+```
+
+---
+
+### Sequences
+
+Sequences are automated multi-step email flows with configurable delays.
+
+#### `client.listSequences()`
+
+Returns all sequences for the domain with enrollment stats.
+
+```ts
+const sequences = await client.listSequences();
+// [{ id, name, status, steps, mailboxAddress, stats, createdAt }]
+```
+
+#### `client.createSequence(options)`
+
+Create a new sequence. The first step must be `send_email`.
+
+```ts
+const sequence = await client.createSequence({
+  name: 'Welcome Series',
+  from: 'hello@yourdomain.com',
+  steps: [
+    { type: 'send_email', subject: 'Welcome {{firstName}}', html: '<p>Hello!</p>' },
+    { type: 'delay', delayMs: 86400000 }, // 1 day
+    { type: 'send_email', subject: 'Follow up', html: '<p>Checking in</p>' },
+  ],
+});
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | `string` | Yes | Sequence name |
+| `from` | `string` | Yes | Sender mailbox address |
+| `steps` | `SequenceStep[]` | Yes | Array of send_email and delay steps |
+
+#### `client.pauseSequence(id)`
+
+Pause an active sequence.
+
+```ts
+await client.pauseSequence('sequences:abc123');
+```
+
+#### `client.resumeSequence(id)`
+
+Resume a paused sequence.
+
+```ts
+await client.resumeSequence('sequences:abc123');
+```
+
+#### `client.deleteSequence(id)`
+
+Cancel a sequence and all active enrollments.
+
+```ts
+const result = await client.deleteSequence('sequences:abc123');
+// { id, status: "completed", cancelledEnrollments: 42 }
+```
+
+#### `client.enrollContacts(sequenceId, options)`
+
+Enroll contacts into a sequence. Max 100 per request.
+
+```ts
+const result = await client.enrollContacts('sequences:abc123', {
+  contacts: [
+    { email: 'jane@example.com', mergeFields: { firstName: 'Jane', company: 'Acme' } },
+    { email: 'bob@example.com', mergeFields: { firstName: 'Bob' } },
+  ],
+});
+// { enrolled: 2, skipped: 0, enrollmentIds: [...] }
+```
+
+---
+
 ### Send Email
 
 #### `client.send(options)`
@@ -225,6 +378,26 @@ curl -X POST https://api.mailmark.dev/v1/send \
   -H "Authorization: Bearer dm_live_your_key" \
   -H "Content-Type: application/json" \
   -d '{"from":"hello@yourdomain.com","to":["recipient@example.com"],"subject":"Hello","html":"<p>Hello!</p>"}'
+
+# List emails (inbox)
+curl "https://api.mailmark.dev/v1/emails?mailbox=hello@yourdomain.com&folder=inbox&limit=25" \
+  -H "Authorization: Bearer dm_live_your_key"
+
+# List contacts
+curl https://api.mailmark.dev/v1/contacts \
+  -H "Authorization: Bearer dm_live_your_key"
+
+# Create a sequence
+curl -X POST https://api.mailmark.dev/v1/sequences \
+  -H "Authorization: Bearer dm_live_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Welcome","from":"hello@yourdomain.com","steps":[{"type":"send_email","subject":"Welcome","html":"<p>Hi!</p>"},{"type":"delay","delayMs":86400000},{"type":"send_email","subject":"Follow up","html":"<p>Checking in</p>"}]}'
+
+# Enroll contacts
+curl -X POST https://api.mailmark.dev/v1/sequences/SEQUENCE_ID/enroll \
+  -H "Authorization: Bearer dm_live_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{"contacts":[{"email":"jane@example.com","mergeFields":{"firstName":"Jane"}}]}'
 ```
 
 ## License

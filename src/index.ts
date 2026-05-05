@@ -80,6 +80,93 @@ export interface UpdateSenderGroupOptions {
   mailboxes?: string[] | "all";
 }
 
+export interface Email {
+  id: string;
+  messageId: string;
+  from: string;
+  to: string[];
+  subject: string;
+  snippet: string;
+  folder: string;
+  date: number;
+  read: boolean;
+  starred: boolean;
+  hasAttachments: boolean;
+  deliveryStatus: "pending" | "delivered" | "failed" | "bounced" | null;
+  openedAt: number | null;
+  batchId: string | null;
+}
+
+export interface EmailDetail extends Email {
+  cc: string[] | null;
+  bcc: string[] | null;
+  s3Key: string;
+}
+
+export interface ListEmailsOptions {
+  mailbox?: string;
+  folder?: "inbox" | "sent" | "outbox" | "drafts" | "trash";
+  limit?: number;
+}
+
+export interface Contact {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface CreateContactOptions {
+  email: string;
+  name: string;
+}
+
+export type SequenceStep = {
+  type: "send_email";
+  subject: string;
+  html: string;
+} | {
+  type: "delay";
+  delayMs: number;
+}
+
+export interface SequenceStats {
+  total: number;
+  active: number;
+  completed: number;
+  replied: number;
+  bounced: number;
+  cancelled: number;
+}
+
+export interface Sequence {
+  id: string;
+  name: string;
+  status: "active" | "paused" | "completed";
+  steps: SequenceStep[];
+  mailboxAddress: string | null;
+  stats: SequenceStats;
+  createdAt: number;
+}
+
+export interface CreateSequenceOptions {
+  name: string;
+  from: string;
+  steps: SequenceStep[];
+}
+
+export interface EnrollContactsOptions {
+  contacts: Array<{
+    email: string;
+    mergeFields?: Record<string, string>;
+  }>;
+}
+
+export interface EnrollResult {
+  enrolled: number;
+  skipped: number;
+  enrollmentIds: string[];
+}
+
 export interface MailmarkOptions {
   /** Override the default API base URL. Useful for self-hosted instances. */
   baseUrl?: string;
@@ -192,6 +279,88 @@ export class Mailmark {
   /** Delete a sender group by ID. */
   async deleteSenderGroup(id: string): Promise<void> {
     await this.request("DELETE", `/v1/sender-groups/${encodeURIComponent(id)}`);
+  }
+
+  // ── Emails ─────────────────────────────────────────────────────────────────
+
+  /** List emails for a mailbox. Defaults to inbox, 50 results. */
+  listEmails(options: ListEmailsOptions = {}): Promise<Email[]> {
+    const params = new URLSearchParams();
+    if (options.mailbox) params.set("mailbox", options.mailbox);
+    if (options.folder) params.set("folder", options.folder);
+    if (options.limit) params.set("limit", String(options.limit));
+    const qs = params.toString();
+    return this.request("GET", `/v1/emails${qs ? `?${qs}` : ""}`);
+  }
+
+  /** Get a single email by ID. */
+  getEmail(id: string): Promise<EmailDetail> {
+    return this.request("GET", `/v1/emails/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Delete an email. Moves to trash on first call;
+   * permanently deletes if already in trash.
+   */
+  async deleteEmail(id: string): Promise<{ deleted?: boolean; moved?: string }> {
+    return this.request("DELETE", `/v1/emails/${encodeURIComponent(id)}`);
+  }
+
+  // ── Contacts ──────────────────────────────────────────────────────────────
+
+  /** List all contacts for the authenticated user. */
+  listContacts(): Promise<Contact[]> {
+    return this.request("GET", "/v1/contacts");
+  }
+
+  /** Create or update a contact. */
+  createContact(options: CreateContactOptions): Promise<{ email: string; name: string }> {
+    if (!options.email) throw new Error('"email" is required');
+    if (!options.name) throw new Error('"name" is required');
+    return this.request("POST", "/v1/contacts", options);
+  }
+
+  /** Delete a contact by ID. */
+  async deleteContact(id: string): Promise<void> {
+    await this.request("DELETE", `/v1/contacts/${encodeURIComponent(id)}`);
+  }
+
+  // ── Sequences ────────────────────────────────────────────────────��────────
+
+  /** List all sequences for the domain. */
+  listSequences(): Promise<Sequence[]> {
+    return this.request("GET", "/v1/sequences");
+  }
+
+  /** Create a new sequence. */
+  createSequence(options: CreateSequenceOptions): Promise<Sequence> {
+    if (!options.name) throw new Error('"name" is required');
+    if (!options.from) throw new Error('"from" is required');
+    if (!options.steps || options.steps.length === 0)
+      throw new Error('"steps" must be a non-empty array');
+    return this.request("POST", "/v1/sequences", options);
+  }
+
+  /** Pause an active sequence. */
+  pauseSequence(id: string): Promise<{ id: string; status: string }> {
+    return this.request("PATCH", `/v1/sequences/${encodeURIComponent(id)}`, { status: "paused" });
+  }
+
+  /** Resume a paused sequence. */
+  resumeSequence(id: string): Promise<{ id: string; status: string }> {
+    return this.request("PATCH", `/v1/sequences/${encodeURIComponent(id)}`, { status: "active" });
+  }
+
+  /** Cancel a sequence and all active enrollments. */
+  deleteSequence(id: string): Promise<{ id: string; status: string; cancelledEnrollments: number }> {
+    return this.request("DELETE", `/v1/sequences/${encodeURIComponent(id)}`);
+  }
+
+  /** Enroll contacts into a sequence. Max 100 per request. */
+  enrollContacts(sequenceId: string, options: EnrollContactsOptions): Promise<EnrollResult> {
+    if (!options.contacts || options.contacts.length === 0)
+      throw new Error('"contacts" must be a non-empty array');
+    return this.request("POST", `/v1/sequences/${encodeURIComponent(sequenceId)}/enroll`, options);
   }
 
   // ── Send ───────────────────────────────────────────────────────────────────
