@@ -176,6 +176,89 @@ await client.deleteEmail('emails:abc123');
 
 ---
 
+### Inbox Rules & Folders
+
+Rules sort received mail as it arrives, before it reaches the inbox. They run in priority order and the first enabled rule that matches decides. Mailboxes are given as a local part (`"support"`) or full address.
+
+#### `client.listFolders(mailbox)`
+
+Built-in folders (`inbox`, `archive`, `blocked`, `sent`, `outbox`, `trash`) and custom ones, with counts. A folder's `key` is what emails carry in `folder`.
+
+```ts
+const folders = await client.listFolders('support');
+// [{ id, key, name, type: "system" | "custom", total }]
+```
+
+#### `client.createFolder({ mailbox, name })`, `client.renameFolder(id, name)`, `client.deleteFolder(id)`
+
+```ts
+const clients = await client.createFolder({ mailbox: 'support', name: 'Clients' });
+await client.renameFolder(clients.id!, 'Key clients');
+await client.deleteFolder(clients.id!); // its mail returns to the inbox
+```
+
+#### `client.listFolderEmails(folderKey, options?)`
+
+List any folder by key, including custom folders, `archive` and `blocked`.
+
+```ts
+const mail = await client.listFolderEmails(clients.key, { mailbox: 'support', limit: 25 });
+```
+
+#### `client.createRule(options)`
+
+```ts
+const rule = await client.createRule({
+  mailbox: 'support',
+  name: 'Clients',
+  match: 'any', // or 'all'
+  conditions: {
+    fromDomains: ['client.com'],
+    // A pasted list works too: commas, semicolons, spaces or newlines.
+    fromAddresses: ['ceo@bigco.com, "Jane" <jane@bigco.com>; ops@bigco.com'],
+  },
+  actions: { moveToFolder: clients.key, markImportant: true },
+});
+```
+
+| Conditions | Description |
+|------------|-------------|
+| `fromAddresses` | Sender addresses |
+| `fromDomains` | Sender domains (subdomains match too) |
+| `subjectContains` | Subject phrases, case-insensitive |
+| `toAddresses` | Recipients in To or Cc |
+
+| Actions | Description |
+|---------|-------------|
+| `moveToFolder` | A custom folder key, or `"archive"` |
+| `markRead` | Mark as read |
+| `markImportant` | Mark as important |
+| `skipInbox` | Keep out of the inbox (Archive unless moved elsewhere) |
+| `blockSender` | Send to the Blocked folder |
+
+#### Managing rules
+
+```ts
+await client.listRules('support');           // in run order
+await client.getRule(rule.id);
+await client.updateRule(rule.id, { match: 'all' });
+await client.setRuleEnabled(rule.id, false);
+await client.reorderRules('support', [rule.id, otherRule.id]);
+await client.applyRule(rule.id);              // sort mail already in the inbox
+await client.deleteRule(rule.id);
+```
+
+#### `client.unsubscribe(emailId, options?)`
+
+One-click unsubscribe from a received email's mailing list. Uses only the `List-Unsubscribe` headers: the RFC 8058 one-click POST, or an email to the list's `mailto:` address. Links in the email body are never followed. Throws a `MailmarkError` with status 422 when the email has no usable header.
+
+```ts
+const result = await client.unsubscribe('EMAIL_ID', { block: true });
+// { unsubscribed: true, method: "one-click" | "mailto", blocked: true, sender }
+```
+
+---
+
 ### Contacts
 
 #### `client.listContacts()`
