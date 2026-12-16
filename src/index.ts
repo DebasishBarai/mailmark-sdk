@@ -47,6 +47,45 @@ export interface SendEmailResult {
   /** Present for campaign sends. */
   batchId?: string;
   status: "queued" | "scheduled";
+  /**
+   * Present when some recipients were refused and the email went to the rest:
+   * the addresses it did not go to, and why.
+   */
+  recipients?: RecipientProblem[];
+  /** The earlier shape of `recipients`, kept for existing code. */
+  blocked?: BlockedRecipient[];
+  /** A campaign that stopped part way (a quota ran out): why, and who was not sent to. */
+  stopped?: { code: string; message: string; notSent: string[] };
+}
+
+/**
+ * Why a recipient was refused.
+ *
+ * - `recipient_invalid`: no mailbox at the address, a disposable address, or not an address
+ * - `recipient_suppressed`: hard bounced, complained, on the suppression list, or unsubscribed
+ * - `recipient_unverified`: verification did not complete (retry shortly), or the sending policy blocks unconfirmed addresses
+ * - `recipient_blocked`: an account limit, such as the plan's contact limit
+ */
+export type RecipientErrorCode =
+  | "recipient_invalid"
+  | "recipient_suppressed"
+  | "recipient_unverified"
+  | "recipient_blocked";
+
+export interface RecipientProblem {
+  address: string;
+  /** Stable reason code from the send policy, e.g. "invalid_address". */
+  reason: string;
+  code: RecipientErrorCode;
+  /** One plain sentence, e.g. "No mailbox exists for x@example.com. Check the address for typos." */
+  message: string;
+}
+
+export interface BlockedRecipient {
+  email: string;
+  reason: string;
+  message: string;
+  detail?: string;
 }
 
 export interface CreateMailboxOptions {
@@ -175,6 +214,17 @@ export interface MailmarkOptions {
 // ─── Error ────────────────────────────────────────────────────────────────────
 
 export class MailmarkError extends Error {
+  /**
+   * Machine-readable code, e.g. "recipient_invalid", "recipient_suppressed",
+   * "recipient_unverified", "monthly_limit_reached", "sending_paused",
+   * "unauthorized" or "internal_error".
+   */
+  public readonly code?: string;
+  /** For recipient errors (422): each address that failed, and why. */
+  public readonly recipients?: RecipientProblem[];
+  /** For a server fault (500): the request ID to give support. */
+  public readonly requestId?: string;
+
   constructor(
     message: string,
     public readonly status: number,
@@ -182,6 +232,10 @@ export class MailmarkError extends Error {
   ) {
     super(message);
     this.name = "MailmarkError";
+    const body = (response ?? {}) as Record<string, unknown>;
+    if (typeof body.code === "string") this.code = body.code;
+    if (Array.isArray(body.recipients)) this.recipients = body.recipients as RecipientProblem[];
+    if (typeof body.request_id === "string") this.requestId = body.request_id;
   }
 }
 
@@ -209,7 +263,16 @@ export class Mailmark {
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
 
-    const data = (await res.json()) as Record<string, unknown>;
+    // A proxy or platform error page may not be JSON; report it rather than
+    // failing with a JSON parse error that hides the status.
+    // Old: const data = (await res.json()) as Record<string, unknown>;
+    const raw = await res.text();
+    let data: Record<string, unknown>;
+    try {
+      data = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      data = { error: raw.slice(0, 500) || `Request failed with status ${res.status}` };
+    }
 
     if (!res.ok) {
       throw new MailmarkError(
