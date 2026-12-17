@@ -341,6 +341,7 @@ await client.send({
 | `messageIds` | Present for campaign sends (one per recipient) |
 | `batchId` | Present for campaign sends |
 | `status` | `"queued"` or `"scheduled"` |
+| `recipients` | Present when some recipients were refused and the email went to the rest: `{ address, reason, code, message }` for each one it did not go to |
 
 ---
 
@@ -351,6 +352,10 @@ All API errors throw a `MailmarkError` with:
 - `.message` — human-readable error description
 - `.status` — HTTP status code
 - `.response` — parsed response body
+
+- `.code` - machine-readable code, such as `recipient_invalid` or `monthly_limit_reached`
+- `.recipients` - for recipient errors, each failed address with its reason
+- `.requestId` - for a server fault (500), the ID to give support
 
 ```ts
 import { Mailmark, MailmarkError } from 'mailmark-sdk';
@@ -363,6 +368,33 @@ try {
   }
 }
 ```
+
+### Recipient errors
+
+When nothing is sent because of its recipients, `send()` throws a `MailmarkError` with status `422`:
+
+| `code` | Meaning | Retry? |
+|--------|---------|--------|
+| `recipient_invalid` | No mailbox exists at the address, it is a disposable address, or it is not an address | No: fix the address |
+| `recipient_suppressed` | It hard bounced, reported spam, is on your suppression list, or unsubscribed | No |
+| `recipient_unverified` | Verification did not complete, or your policy blocks unconfirmed addresses | Yes, in a minute |
+| `recipient_blocked` | An account limit, such as the plan's contact limit | No |
+
+```ts
+try {
+  await client.send({ from: 'hello@yourdomain.com', to: 'bucklin1zooaol@gmail.com', subject: 'Hi', text: 'Hi' });
+} catch (err) {
+  if (err instanceof MailmarkError && err.code?.startsWith('recipient_')) {
+    console.error(err.message);
+    // "No mailbox exists for bucklin1zooaol@gmail.com. Check the address for typos. Nothing was sent."
+    for (const r of err.recipients ?? []) console.error(r.address, r.reason);
+  }
+}
+```
+
+With several recipients, refused addresses are dropped and the email goes to the rest; the result's `recipients` names the dropped ones. If a recipient of a transactional send is still being verified, nothing is sent.
+
+Other refusals: `429` `monthly_limit_reached` or `warming_limit_reached`, `503` `sending_paused`, `403` `sending_suspended`. A `500` is a fault on Mailmark's side and carries `.requestId`.
 
 ---
 
