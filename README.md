@@ -1,6 +1,8 @@
-# mailmark
+# mailmark-sdk
 
-Official Node.js SDK for the [Mailmark](https://mailmark.dev) transactional email API.
+Official Node.js SDK for the [Mailmark](https://www.mailmark.dev) email API.
+
+[![npm version](https://img.shields.io/npm/v/mailmark-sdk)](https://www.npmjs.com/package/mailmark-sdk)
 
 ## Installation
 
@@ -27,6 +29,17 @@ await client.send({
 });
 ```
 
+## API Key Scopes
+
+Mailmark supports two types of API keys:
+
+| Scope | Access |
+|-------|--------|
+| **Domain-scoped** | Tied to a single domain. Can use all endpoints (mailboxes, send, emails, contacts, sequences, sender groups, plus the read-only analytics endpoints scoped to that domain). |
+| **Org-wide** | Tied to your user account. Can query analytics across all your domains (domain health, warmup, bounces, suppressions, campaign stats). Cannot use domain-specific mutation endpoints (send, create mailbox, etc.). |
+
+Both key types use the same `Authorization: Bearer <key>` header.
+
 ## API Reference
 
 ### `new Mailmark(apiKey, options?)`
@@ -40,6 +53,8 @@ await client.send({
 
 ### Mailboxes
 
+*Requires a domain-scoped API key.*
+
 #### `client.listMailboxes()`
 
 Returns all mailboxes on the API key's domain.
@@ -51,7 +66,7 @@ const mailboxes = await client.listMailboxes();
 
 #### `client.createMailbox(options)`
 
-Creates a new mailbox. Pass only the local part of the address — the domain is appended automatically.
+Creates a new mailbox. Pass only the local part of the address -- the domain is appended automatically.
 
 ```ts
 const mailbox = await client.createMailbox({
@@ -76,6 +91,8 @@ await client.deleteMailbox('support');
 ---
 
 ### Sender Groups
+
+*Requires a domain-scoped API key.*
 
 Sender groups define which mailboxes send to which recipient lists.
 
@@ -138,6 +155,8 @@ await client.deleteSenderGroup('group_id');
 
 ### Emails
 
+*Requires a domain-scoped API key.*
+
 #### `client.listEmails(options?)`
 
 List emails for a mailbox. Defaults to the first mailbox's inbox, 50 results.
@@ -178,6 +197,8 @@ await client.deleteEmail('emails:abc123');
 
 ### Contacts
 
+*Requires a domain-scoped API key.*
+
 #### `client.listContacts()`
 
 Returns all contacts for the authenticated user.
@@ -214,6 +235,8 @@ await client.deleteContact('contacts:abc123');
 ---
 
 ### Sequences
+
+*Requires a domain-scoped API key.*
 
 Sequences are automated multi-step email flows with configurable delays.
 
@@ -291,12 +314,14 @@ const result = await client.enrollContacts('sequences:abc123', {
 
 ### Send Email
 
+*Requires a domain-scoped API key.*
+
 #### `client.send(options)`
 
 Sends an email from a mailbox on the API key's domain.
 
 ```ts
-// Transactional (default) — one email to all recipients together
+// Transactional (default) -- one email to all recipients together
 await client.send({
   from: 'hello@yourdomain.com',
   to: ['alice@example.com', 'bob@example.com'],
@@ -304,7 +329,7 @@ await client.send({
   html: '<p>Hello!</p>',
 });
 
-// Campaign — one individual email per recipient, tracked under a shared batchId
+// Campaign -- one individual email per recipient, tracked under a shared batchId
 await client.send({
   from: 'hello@yourdomain.com',
   to: ['alice@example.com', 'bob@example.com'],
@@ -313,7 +338,7 @@ await client.send({
   type: 'campaign',
 });
 
-// Scheduled — send at a future time (Unix ms timestamp)
+// Scheduled -- send at a future time (Unix ms timestamp)
 await client.send({
   from: 'hello@yourdomain.com',
   to: 'alice@example.com',
@@ -325,7 +350,7 @@ await client.send({
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `from` | `string` | Yes | Sender address — must be an existing mailbox on the domain |
+| `from` | `string` | Yes | Sender address -- must be an existing mailbox on the domain |
 | `to` | `string \| string[]` | Yes | One or more recipient addresses |
 | `subject` | `string` | Yes | Email subject line |
 | `html` | `string` | One of | HTML email body |
@@ -344,13 +369,245 @@ await client.send({
 
 ---
 
+### Domain Health
+
+*Works with both domain-scoped and org-wide API keys.*
+
+#### `client.getDomainHealth(domain?)`
+
+Get SPF/DKIM/DMARC status, blacklist checks, bounce rate, and reputation score.
+
+```ts
+// Domain-scoped key -- returns a single object
+const health = await client.getDomainHealth();
+
+// Org-wide key -- returns an array of all domains
+const allHealth = await client.getDomainHealth();
+
+// Org-wide key -- filter to a specific domain
+const filtered = await client.getDomainHealth('yourdomain.com');
+```
+
+**Response shape:**
+
+```ts
+{
+  domain: string;
+  checkedAt: number;        // Unix ms timestamp of last check
+  overallScore: number;     // 0-100
+  reputationStatus: "healthy" | "warning" | "critical";
+  spf: { valid: boolean };
+  dkim: { valid: boolean };
+  dmarc: { valid: boolean };
+  blacklisted: boolean;
+  blacklistEntries: string[];  // e.g. ["zen.spamhaus.org"]
+  bounceRate: number;       // percentage
+  complaintRate: number;    // percentage
+}
+```
+
+---
+
+### Warmup Status
+
+*Works with both domain-scoped and org-wide API keys.*
+
+#### `client.getWarmupStatus(mailbox?)`
+
+Get warmup status for mailboxes -- ramp day, daily limits, health score, inbox placement rate.
+
+```ts
+// All mailboxes on the domain (or all domains for org-wide keys)
+const warmups = await client.getWarmupStatus();
+
+// Filter to a specific mailbox
+const status = await client.getWarmupStatus('hello@yourdomain.com');
+```
+
+**Response shape (array):**
+
+```ts
+{
+  mailbox: string;
+  status: "active" | "paused";
+  speed: "slow" | "normal" | "fast";
+  currentDay: number;
+  dailyLimit: number;
+  sentToday: number;
+  receivedToday: number;
+  healthScore: number;   // 0-100
+  inboxRate: number;     // 0-100 percentage
+  startedAt: number;
+  lastActivityAt: number | null;
+}
+```
+
+---
+
+### Bounce Stats
+
+*Works with both domain-scoped and org-wide API keys.*
+
+#### `client.getBounceStats(options?)`
+
+Get bounce and complaint rates over a configurable lookback window.
+
+```ts
+// Last 30 days (default)
+const stats = await client.getBounceStats();
+
+// Last 7 days
+const weekStats = await client.getBounceStats({ days: 7 });
+
+// Org-wide key -- filter to a specific domain
+const domainStats = await client.getBounceStats({ domain: 'yourdomain.com', days: 14 });
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `days` | `number` | `30` | Lookback window (1-90 days) |
+| `domain` | `string` | -- | Filter to a domain (org-wide keys only) |
+
+**Response shape:**
+
+```ts
+{
+  domain: string;
+  period: { days: number; from: number; to: number };
+  totalSent: number;
+  delivered: number;
+  bounced: number;
+  failed: number;
+  bounceRate: number;     // percentage
+  complaintRate: number;  // percentage
+}
+```
+
+---
+
+### Suppression List
+
+*Works with both domain-scoped and org-wide API keys.*
+
+#### `client.getSuppressions(options?)`
+
+Get the unsubscribe/suppression list with pagination.
+
+```ts
+// First page
+const page1 = await client.getSuppressions({ limit: 50 });
+
+// Next page (cursor-based)
+if (page1.hasMore) {
+  const lastItem = page1.items[page1.items.length - 1];
+  const page2 = await client.getSuppressions({
+    limit: 50,
+    after: lastItem.unsubscribedAt,
+  });
+}
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `limit` | `number` | `100` | Items per page (1-500) |
+| `after` | `number` | -- | Cursor: `unsubscribedAt` timestamp for pagination |
+
+**Response shape:**
+
+```ts
+{
+  domain: string;
+  total: number;
+  items: [{
+    email: string;
+    unsubscribedAt: number;
+    source: "one-click" | "link" | "manual";
+  }];
+  hasMore: boolean;
+}
+```
+
+---
+
+### Campaign Stats
+
+*Works with both domain-scoped and org-wide API keys.*
+
+#### `client.getCampaignStats(options?)`
+
+Get stats for sequences (multi-step campaigns) and batch sends (one-off campaigns).
+
+```ts
+// All campaign stats
+const stats = await client.getCampaignStats();
+
+// Sequences only
+const seqStats = await client.getCampaignStats({ type: 'sequence' });
+
+// Batch sends only
+const batchStats = await client.getCampaignStats({ type: 'batch' });
+
+// Specific sequence
+const oneSeq = await client.getCampaignStats({ sequenceId: 'sequences:abc123' });
+
+// Specific batch
+const oneBatch = await client.getCampaignStats({ batchId: 'batch-1715300000000' });
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `type` | `"sequence" \| "batch" \| "all"` | `"all"` | Filter by campaign type |
+| `sequenceId` | `string` | -- | Filter to a specific sequence |
+| `batchId` | `string` | -- | Filter to a specific batch |
+
+**Response shape:**
+
+```ts
+{
+  sequences?: [{
+    id: string;
+    name: string;
+    status: "active" | "paused" | "completed";
+    stats: {
+      total: number;
+      active: number;
+      completed: number;
+      replied: number;
+      bounced: number;
+      cancelled: number;
+      replyRate: number;   // percentage
+      bounceRate: number;  // percentage
+    };
+  }];
+  batches?: [{
+    batchId: string;
+    sentAt: number;
+    stats: {
+      total: number;
+      delivered: number;
+      bounced: number;
+      failed: number;
+      opened: number;
+      clicked: number;
+      replied: number;
+      openRate: number;    // percentage
+      clickRate: number;   // percentage
+      replyRate: number;   // percentage
+      bounceRate: number;  // percentage
+    };
+  }];
+}
+```
+
+---
+
 ## Error Handling
 
 All API errors throw a `MailmarkError` with:
 
-- `.message` — human-readable error description
-- `.status` — HTTP status code
-- `.response` — parsed response body
+- `.message` -- human-readable error description
+- `.status` -- HTTP status code
+- `.response` -- parsed response body
 
 ```ts
 import { Mailmark, MailmarkError } from 'mailmark-sdk';
@@ -364,40 +621,54 @@ try {
 }
 ```
 
+Org-wide keys that attempt to call domain-scoped endpoints (e.g. `send`, `createMailbox`) will receive a `403` error.
+
 ---
 
 ## cURL Reference
 
 ```bash
-# List mailboxes
+# List mailboxes (domain-scoped key)
 curl https://api.mailmark.dev/v1/mailboxes \
   -H "Authorization: Bearer dm_live_your_key"
 
-# Send email
+# Send email (domain-scoped key)
 curl -X POST https://api.mailmark.dev/v1/send \
   -H "Authorization: Bearer dm_live_your_key" \
   -H "Content-Type: application/json" \
   -d '{"from":"hello@yourdomain.com","to":["recipient@example.com"],"subject":"Hello","html":"<p>Hello!</p>"}'
 
-# List emails (inbox)
+# List emails (domain-scoped key)
 curl "https://api.mailmark.dev/v1/emails?mailbox=hello@yourdomain.com&folder=inbox&limit=25" \
   -H "Authorization: Bearer dm_live_your_key"
 
-# List contacts
-curl https://api.mailmark.dev/v1/contacts \
+# Domain health (either key type)
+curl https://api.mailmark.dev/v1/domain-health \
   -H "Authorization: Bearer dm_live_your_key"
 
-# Create a sequence
-curl -X POST https://api.mailmark.dev/v1/sequences \
-  -H "Authorization: Bearer dm_live_your_key" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Welcome","from":"hello@yourdomain.com","steps":[{"type":"send_email","subject":"Welcome","html":"<p>Hi!</p>"},{"type":"delay","delayMs":86400000},{"type":"send_email","subject":"Follow up","html":"<p>Checking in</p>"}]}'
+# Warmup status (either key type)
+curl https://api.mailmark.dev/v1/warmup \
+  -H "Authorization: Bearer dm_live_your_key"
 
-# Enroll contacts
-curl -X POST https://api.mailmark.dev/v1/sequences/SEQUENCE_ID/enroll \
-  -H "Authorization: Bearer dm_live_your_key" \
-  -H "Content-Type: application/json" \
-  -d '{"contacts":[{"email":"jane@example.com","mergeFields":{"firstName":"Jane"}}]}'
+# Bounce stats -- last 7 days (either key type)
+curl "https://api.mailmark.dev/v1/bounces?days=7" \
+  -H "Authorization: Bearer dm_live_your_key"
+
+# Suppression list -- paginated (either key type)
+curl "https://api.mailmark.dev/v1/suppressions?limit=50" \
+  -H "Authorization: Bearer dm_live_your_key"
+
+# Campaign stats -- all (either key type)
+curl https://api.mailmark.dev/v1/campaign-stats \
+  -H "Authorization: Bearer dm_live_your_key"
+
+# Campaign stats -- sequences only
+curl "https://api.mailmark.dev/v1/campaign-stats?type=sequence" \
+  -H "Authorization: Bearer dm_live_your_key"
+
+# Campaign stats -- specific batch
+curl "https://api.mailmark.dev/v1/campaign-stats?type=batch&batchId=batch-1715300000000" \
+  -H "Authorization: Bearer dm_live_your_key"
 ```
 
 ## License

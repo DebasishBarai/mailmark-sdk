@@ -167,6 +167,124 @@ export interface EnrollResult {
   enrollmentIds: string[];
 }
 
+// ─── Domain Health Types ─────────────────────────────────────────────────────
+
+export interface DomainHealthCheck {
+  domain: string | null;
+  checkedAt: number | null;
+  overallScore: number | null;
+  reputationStatus: "healthy" | "warning" | "critical" | null;
+  spf: { valid: boolean | null };
+  dkim: { valid: boolean | null };
+  dmarc: { valid: boolean | null };
+  blacklisted: boolean | null;
+  blacklistEntries: string[];
+  bounceRate: number | null;
+  complaintRate: number | null;
+  /** Present when no health check data exists yet. */
+  message?: string;
+}
+
+// ─── Warmup Types ────────────────────────────────────────────────────────────
+
+export interface WarmupStatus {
+  mailbox: string | null;
+  status: "active" | "paused";
+  speed: "slow" | "normal" | "fast";
+  currentDay: number;
+  dailyLimit: number;
+  sentToday: number;
+  receivedToday: number;
+  healthScore: number;
+  inboxRate: number;
+  startedAt: number;
+  lastActivityAt: number | null;
+}
+
+// ─── Bounce & Suppression Types ──────────────────────────────────────────────
+
+export interface BounceStats {
+  domain: string | null;
+  period: { days: number; from: number; to: number };
+  totalSent: number;
+  delivered: number;
+  bounced: number;
+  failed: number;
+  bounceRate: number;
+  complaintRate: number;
+}
+
+export interface ListBouncesOptions {
+  /** Lookback window in days (1-90). Default: 30. */
+  days?: number;
+  /** Filter to a specific domain (org-wide keys only). */
+  domain?: string;
+}
+
+export interface SuppressionEntry {
+  email: string;
+  unsubscribedAt: number;
+  source: "one-click" | "link" | "manual";
+}
+
+export interface SuppressionList {
+  domain: string | null;
+  total: number;
+  items: SuppressionEntry[];
+  hasMore: boolean;
+}
+
+export interface ListSuppressionsOptions {
+  /** Max items per page (1-500). Default: 100. */
+  limit?: number;
+  /** Cursor: unsubscribedAt timestamp to paginate after. */
+  after?: number;
+}
+
+// ─── Campaign Stats Types ────────────────────────────────────────────────────
+
+export interface SequenceCampaignStats {
+  id: string;
+  name: string;
+  status: "active" | "paused" | "completed";
+  stats: SequenceStats & {
+    replyRate: number;
+    bounceRate: number;
+  };
+}
+
+export interface BatchStats {
+  batchId: string;
+  sentAt: number;
+  stats: {
+    total: number;
+    delivered: number;
+    bounced: number;
+    failed: number;
+    opened: number;
+    clicked: number;
+    replied: number;
+    openRate: number;
+    clickRate: number;
+    replyRate: number;
+    bounceRate: number;
+  };
+}
+
+export interface CampaignStatsResult {
+  sequences?: SequenceCampaignStats[];
+  batches?: BatchStats[];
+}
+
+export interface ListCampaignStatsOptions {
+  /** Filter by type: "sequence", "batch", or "all" (default). */
+  type?: "sequence" | "batch" | "all";
+  /** Filter to a specific sequence by ID. */
+  sequenceId?: string;
+  /** Filter to a specific batch by ID. */
+  batchId?: string;
+}
+
 export interface MailmarkOptions {
   /** Override the default API base URL. Useful for self-hosted instances. */
   baseUrl?: string;
@@ -391,6 +509,87 @@ export class Mailmark {
       ...(type ? { type } : {}),
       ...(scheduledAt !== undefined ? { scheduledAt } : {}),
     });
+  }
+
+  // ── Domain Health ───────────────────────────────────────────────────────────
+  // Domain-scoped keys: returns health for that domain only.
+  // Org-wide keys: returns health for all domains (or filtered by domain param).
+
+  /**
+   * Get domain health check data.
+   *
+   * With a domain-scoped key: returns the latest health check for that domain.
+   * With an org-wide key: returns health for all domains, optionally filtered.
+   */
+  getDomainHealth(domain?: string): Promise<DomainHealthCheck | DomainHealthCheck[]> {
+    const params = new URLSearchParams();
+    if (domain) params.set("domain", domain);
+    const qs = params.toString();
+    return this.request("GET", `/v1/domain-health${qs ? `?${qs}` : ""}`);
+  }
+
+  // ── Warmup Status ─────────────────────────────────────────────────────────
+
+  /**
+   * Get warmup status for mailboxes.
+   *
+   * With a domain-scoped key: returns warmup status for that domain's mailboxes.
+   * With an org-wide key: returns warmup status across all domains.
+   */
+  getWarmupStatus(mailbox?: string): Promise<WarmupStatus[]> {
+    const params = new URLSearchParams();
+    if (mailbox) params.set("mailbox", mailbox);
+    const qs = params.toString();
+    return this.request("GET", `/v1/warmup${qs ? `?${qs}` : ""}`);
+  }
+
+  // ── Bounce Stats ──────────────────────────────────────────────────────────
+
+  /**
+   * Get bounce stats over a lookback window.
+   *
+   * With a domain-scoped key: returns bounce stats for that domain.
+   * With an org-wide key: returns per-domain bounce stats, optionally filtered.
+   */
+  getBounceStats(options: ListBouncesOptions = {}): Promise<BounceStats | BounceStats[]> {
+    const params = new URLSearchParams();
+    if (options.days) params.set("days", String(options.days));
+    if (options.domain) params.set("domain", options.domain);
+    const qs = params.toString();
+    return this.request("GET", `/v1/bounces${qs ? `?${qs}` : ""}`);
+  }
+
+  // ── Suppression List ──────────────────────────────────────────────────────
+
+  /**
+   * Get the suppression (unsubscribe) list.
+   *
+   * With a domain-scoped key: returns suppressions for that domain.
+   * With an org-wide key: returns per-domain suppression lists.
+   */
+  getSuppressions(options: ListSuppressionsOptions = {}): Promise<SuppressionList | SuppressionList[]> {
+    const params = new URLSearchParams();
+    if (options.limit) params.set("limit", String(options.limit));
+    if (options.after) params.set("after", String(options.after));
+    const qs = params.toString();
+    return this.request("GET", `/v1/suppressions${qs ? `?${qs}` : ""}`);
+  }
+
+  // ── Campaign Stats ────────────────────────────────────────────────────────
+
+  /**
+   * Get campaign statistics for sequences and/or batch sends.
+   *
+   * With a domain-scoped key: returns stats scoped to that domain.
+   * With an org-wide key: returns stats across all domains.
+   */
+  getCampaignStats(options: ListCampaignStatsOptions = {}): Promise<CampaignStatsResult> {
+    const params = new URLSearchParams();
+    if (options.type) params.set("type", options.type);
+    if (options.sequenceId) params.set("sequenceId", options.sequenceId);
+    if (options.batchId) params.set("batchId", options.batchId);
+    const qs = params.toString();
+    return this.request("GET", `/v1/campaign-stats${qs ? `?${qs}` : ""}`);
   }
 }
 
