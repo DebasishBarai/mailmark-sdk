@@ -1,7 +1,7 @@
 {
   "name": "mailmark-sdk",
-  "version": "0.3.0",
-  "description": "Official Node.js SDK for the Mailmark transactional email API",
+  "version": "0.4.0",
+  "description": "Official Node.js SDK for the Mailmark email API",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
@@ -20,8 +20,11 @@
   "keywords": [
     "email",
     "transactional",
-    "devmail",
-    "sdk"
+    "mailmark",
+    "sdk",
+    "cold-email",
+    "warmup",
+    "deliverability"
   ],
   "license": "MIT",
   "devDependencies": {
