@@ -324,6 +324,108 @@ export interface ListCampaignStatsOptions {
   batchId?: string;
 }
 
+// ─── Inbox rules & folders ────────────────────────────────────────────────────
+
+export interface Folder {
+  /** Custom folders only; null for built-in ones. */
+  id: string | null;
+  /** What emails carry in `folder`: "inbox", "archive", "blocked", "custom-<id>", ... */
+  key: string;
+  name: string;
+  type: "system" | "custom";
+  /** Messages in the folder. */
+  total: number;
+}
+
+export interface CreateFolderOptions {
+  /** Local part ("support") or full address of the mailbox. */
+  mailbox: string;
+  name: string;
+}
+
+export interface RuleConditions {
+  /** Sender addresses. An entry may be a whole pasted list ("a@x.com, Name <b@x.com>; c@x.com"). */
+  fromAddresses?: string[];
+  /** Sender domains ("client.com" or "@client.com"). Subdomains match too. */
+  fromDomains?: string[];
+  /** Phrases; the subject must contain one (case-insensitive). */
+  subjectContains?: string[];
+  /** Recipient addresses in To or Cc, e.g. another mailbox on the domain. */
+  toAddresses?: string[];
+}
+
+export interface RuleActions {
+  /** A custom folder key from listFolders(), or "archive". */
+  moveToFolder?: string;
+  markRead?: boolean;
+  markImportant?: boolean;
+  /** Keep it out of the inbox; without moveToFolder it goes to Archive. */
+  skipInbox?: boolean;
+  /** Send this sender's mail to the Blocked folder. */
+  blockSender?: boolean;
+}
+
+export interface InboxRule {
+  id: string;
+  mailboxId: string;
+  name: string;
+  enabled: boolean;
+  /** Lower runs first. The first enabled rule that matches decides. */
+  priority: number;
+  match: "any" | "all";
+  conditions: RuleConditions;
+  actions: RuleActions;
+  summary: string | null;
+  /** The rule blockSender / unsubscribe-and-block add addresses to. */
+  blocklist: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CreateRuleOptions {
+  /** Local part ("support") or full address of the mailbox. */
+  mailbox: string;
+  name?: string;
+  enabled?: boolean;
+  /** "any" (default): one condition is enough. "all": every condition given must match. */
+  match?: "any" | "all";
+  /** Run before every other rule ("top") or after them ("bottom", default). */
+  position?: "top" | "bottom";
+  conditions: RuleConditions;
+  actions: RuleActions;
+}
+
+export interface UpdateRuleOptions {
+  name?: string;
+  enabled?: boolean;
+  match?: "any" | "all";
+  priority?: number;
+  /** Replaces the whole condition set. */
+  conditions?: RuleConditions;
+  /** Replaces the whole action set. */
+  actions?: RuleActions;
+}
+
+export interface ApplyRuleResult {
+  scanned: number;
+  matched: number;
+  /** True when the rest of the inbox is still being sorted in the background. */
+  continuing: boolean;
+}
+
+export interface UnsubscribeOptions {
+  /** Also send the sender's future mail to the Blocked folder. */
+  block?: boolean;
+}
+
+export interface UnsubscribeResult {
+  unsubscribed: true;
+  method: "one-click" | "mailto";
+  blocked: boolean;
+  sender: string;
+  mailtoAddress?: string | null;
+}
+
 export interface MailmarkOptions {
   /** Override the default API base URL. Useful for self-hosted instances. */
   baseUrl?: string;
@@ -485,6 +587,103 @@ export class Mailmark {
    */
   async deleteEmail(id: string): Promise<{ deleted?: boolean; moved?: string }> {
     return this.request("DELETE", `/v1/emails/${encodeURIComponent(id)}`);
+  }
+
+  // ── Inbox rules & folders ────────────────────────────────────────────────
+
+  /** List a mailbox's folders (built-in and custom) with message counts. */
+  listFolders(mailbox: string): Promise<Folder[]> {
+    if (!mailbox) throw new Error('"mailbox" is required');
+    return this.request("GET", `/v1/folders?mailbox=${encodeURIComponent(mailbox)}`);
+  }
+
+  /** Create a custom folder. Returns the existing one if the name is taken. */
+  createFolder(options: CreateFolderOptions): Promise<Folder & { created?: boolean }> {
+    if (!options.mailbox) throw new Error('"mailbox" is required');
+    if (!options.name) throw new Error('"name" is required');
+    return this.request("POST", "/v1/folders", options);
+  }
+
+  /** Rename a custom folder. */
+  renameFolder(id: string, name: string): Promise<Folder> {
+    if (!id) throw new Error('"id" is required');
+    if (!name) throw new Error('"name" is required');
+    return this.request("PATCH", `/v1/folders/${encodeURIComponent(id)}`, { name });
+  }
+
+  /** Delete a custom folder. Its mail returns to the inbox; rules that filed into it are switched off. */
+  deleteFolder(id: string): Promise<{ deleted: true; rulesDisabled: number }> {
+    if (!id) throw new Error('"id" is required');
+    return this.request("DELETE", `/v1/folders/${encodeURIComponent(id)}`);
+  }
+
+  /** List emails in any folder by key, including custom folders ("custom-<id>"), archive and blocked. */
+  listFolderEmails(folder: string, options: { mailbox?: string; limit?: number } = {}): Promise<Email[]> {
+    if (!folder) throw new Error('"folder" is required');
+    const params = new URLSearchParams({ folder });
+    if (options.mailbox) params.set("mailbox", options.mailbox);
+    if (options.limit) params.set("limit", String(options.limit));
+    return this.request("GET", `/v1/emails?${params.toString()}`);
+  }
+
+  /** List a mailbox's inbox rules in the order they run. */
+  listRules(mailbox: string): Promise<InboxRule[]> {
+    if (!mailbox) throw new Error('"mailbox" is required');
+    return this.request("GET", `/v1/rules?mailbox=${encodeURIComponent(mailbox)}`);
+  }
+
+  /** Get one inbox rule. */
+  getRule(id: string): Promise<InboxRule> {
+    if (!id) throw new Error('"id" is required');
+    return this.request("GET", `/v1/rules/${encodeURIComponent(id)}`);
+  }
+
+  /** Create an inbox rule. It runs on new mail as it arrives. */
+  createRule(options: CreateRuleOptions): Promise<InboxRule> {
+    if (!options.mailbox) throw new Error('"mailbox" is required');
+    if (!options.conditions) throw new Error('"conditions" is required');
+    if (!options.actions) throw new Error('"actions" is required');
+    return this.request("POST", "/v1/rules", options);
+  }
+
+  /** Update an inbox rule. Every field is optional. */
+  updateRule(id: string, options: UpdateRuleOptions): Promise<InboxRule> {
+    if (!id) throw new Error('"id" is required');
+    return this.request("PATCH", `/v1/rules/${encodeURIComponent(id)}`, options);
+  }
+
+  /** Turn a rule on or off. */
+  setRuleEnabled(id: string, enabled: boolean): Promise<InboxRule> {
+    return this.updateRule(id, { enabled });
+  }
+
+  /** Delete an inbox rule. Mail it already filed stays where it is. */
+  async deleteRule(id: string): Promise<void> {
+    if (!id) throw new Error('"id" is required');
+    await this.request("DELETE", `/v1/rules/${encodeURIComponent(id)}`);
+  }
+
+  /** Set the order rules run in (first runs first). Rules left out keep their order after these. */
+  reorderRules(mailbox: string, ruleIds: string[]): Promise<InboxRule[]> {
+    if (!mailbox) throw new Error('"mailbox" is required');
+    if (!ruleIds || ruleIds.length === 0) throw new Error('"ruleIds" must be a non-empty array');
+    return this.request("POST", "/v1/rules/reorder", { mailbox, ruleIds });
+  }
+
+  /** Run a rule over the mail already in the inbox. */
+  applyRule(id: string): Promise<ApplyRuleResult> {
+    if (!id) throw new Error('"id" is required');
+    return this.request("POST", `/v1/rules/${encodeURIComponent(id)}/apply`);
+  }
+
+  /**
+   * Unsubscribe from the mailing list a received email came from.
+   * Uses only the List-Unsubscribe headers (RFC 8058 one-click, or mailto);
+   * links in the email body are never followed.
+   */
+  unsubscribe(emailId: string, options: UnsubscribeOptions = {}): Promise<UnsubscribeResult> {
+    if (!emailId) throw new Error('"emailId" is required');
+    return this.request("POST", `/v1/emails/${encodeURIComponent(emailId)}/unsubscribe`, { block: options.block ?? false });
   }
 
   // ── Contacts ──────────────────────────────────────────────────────────────
