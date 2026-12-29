@@ -27,6 +27,10 @@
     "deliverability"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DebasishBarai/mailmark-sdk.git"
+  },
   "devDependencies": {
     "typescript": "^5.0.0"
   }
