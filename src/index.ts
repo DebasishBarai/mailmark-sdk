@@ -218,6 +218,8 @@ export interface DomainHealthCheck {
   dmarc: { valid: boolean | null };
   blacklisted: boolean | null;
   blacklistEntries: string[];
+  /** The blacklists that were checked. */
+  blacklistChecked?: string[];
   bounceRate: number | null;
   complaintRate: number | null;
   /** Present when no health check data exists yet. */
@@ -249,6 +251,8 @@ export interface BounceStats {
   delivered: number;
   bounced: number;
   failed: number;
+  /** Recipients who reported the email as spam. */
+  complained?: number;
   bounceRate: number;
   complaintRate: number;
 }
@@ -313,6 +317,8 @@ export interface BatchStats {
 export interface CampaignStatsResult {
   sequences?: SequenceCampaignStats[];
   batches?: BatchStats[];
+  /** Present when a domain has too much sent mail to list every batch: older batches are left out. */
+  batchWindow?: { applied: boolean; days: number; from: number; note: string };
 }
 
 export interface ListCampaignStatsOptions {
@@ -424,6 +430,8 @@ export interface UnsubscribeResult {
   blocked: boolean;
   sender: string;
   mailtoAddress?: string | null;
+  /** True when this email was already unsubscribed from, so no new request was sent. */
+  alreadyUnsubscribed?: boolean;
 }
 
 export interface MailmarkOptions {
@@ -492,6 +500,9 @@ export class Mailmark {
       data = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
     } catch {
       data = { error: raw.slice(0, 500) || `Request failed with status ${res.status}` };
+      // A success status with a body that is not JSON is still a failure:
+      // reject, as earlier versions did, rather than return it as a result.
+      if (res.ok) throw new MailmarkError("The API returned a response that is not JSON", res.status, data);
     }
 
     if (!res.ok) {
@@ -526,7 +537,8 @@ export class Mailmark {
    * Pass either the local part ("hello") or the full address ("hello@domain.com").
    */
   async deleteMailbox(address: string): Promise<void> {
-    await this.request("DELETE", `/v1/mailboxes/${encodeURIComponent(address)}`);
+    // The API reads the path as is, so "@" has to stay unescaped.
+    await this.request("DELETE", `/v1/mailboxes/${encodeURIComponent(address).replace(/%40/g, "@")}`);
   }
 
   // ── Sender Groups ──────────────────────────────────────────────────────────

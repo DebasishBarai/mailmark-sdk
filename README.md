@@ -14,6 +14,16 @@ pnpm add mailmark-sdk
 npm install mailmark-sdk
 ```
 
+## Upgrading
+
+0.4.0 is backwards compatible with 0.2.0 and 0.3.0. No method, option or type was removed or renamed, so existing code keeps working unchanged. It adds:
+
+- [Inbox rules, folders](#inbox-rules--folders) and `unsubscribe()`
+- `code`, `recipients` and `requestId` on `MailmarkError`
+- `recipients`, `blocked` and `stopped` on the result of `send()`
+
+An error response that is not JSON (from a proxy, for example) now throws a `MailmarkError` with the HTTP status. Earlier versions threw a `SyntaxError`.
+
 ## Quick Start
 
 ```ts
@@ -35,8 +45,8 @@ Mailmark supports two types of API keys:
 
 | Scope | Access |
 |-------|--------|
-| **Domain-scoped** | Tied to a single domain. Can use all endpoints (mailboxes, send, emails, contacts, sequences, sender groups, plus the read-only analytics endpoints scoped to that domain). |
-| **Org-wide** | Tied to your user account. Can query analytics across all your domains (domain health, warmup, bounces, suppressions, campaign stats). Cannot use domain-specific mutation endpoints (send, create mailbox, etc.). |
+| **Domain-scoped** | Tied to a single domain. Can use all endpoints (mailboxes, send, emails, folders, rules, contacts, sequences, sender groups, plus the read-only analytics endpoints scoped to that domain). |
+| **Org-wide** | Tied to your user account. Can query analytics across all your domains (domain health, warmup, bounces, suppressions, campaign stats). Every other endpoint, including read-only ones such as `listMailboxes`, returns a `403`. |
 
 Both key types use the same `Authorization: Bearer <key>` header.
 
@@ -77,12 +87,14 @@ const mailbox = await client.createMailbox({
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `address` | `string` | Yes | Local part of the address (e.g. `support`) |
+| `address` | `string` | Yes | Local part of the address (e.g. `support`). Letters, digits and `. _ % + -` |
 | `displayName` | `string` | No | Optional sender display name |
+
+Throws a `MailmarkError` with status `409` if the mailbox cannot be created, for example because it already exists.
 
 #### `client.deleteMailbox(address)`
 
-Deletes a mailbox and all its emails. Pass either the local part (`"support"`) or the full address (`"support@yourdomain.com"`).
+Deletes a mailbox and all its emails. Pass either the local part (`"support"`) or the full address (`"support@yourdomain.com"`). Before 0.4.0, only the local part worked.
 
 ```ts
 await client.deleteMailbox('support');
@@ -172,16 +184,18 @@ const emails = await client.listEmails({
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `mailbox` | `string` | First mailbox | Mailbox address to list emails for |
+| `mailbox` | `string` | First mailbox | Mailbox to list emails for: full address or local part |
 | `folder` | `"inbox" \| "sent" \| "outbox" \| "drafts" \| "trash"` | `"inbox"` | Folder to list |
 | `limit` | `number` | `50` | Max results (up to 100) |
+
+For custom folders, `archive` and `blocked`, use [`listFolderEmails`](#clientlistfolderemailsfolderkey-options).
 
 #### `client.getEmail(id)`
 
 Get a single email by ID, including cc, bcc, and s3Key.
 
 ```ts
-const email = await client.getEmail('emails:abc123');
+const email = await client.getEmail('EMAIL_ID');
 ```
 
 #### `client.deleteEmail(id)`
@@ -189,13 +203,15 @@ const email = await client.getEmail('emails:abc123');
 Delete an email. First call moves to trash; second call permanently deletes.
 
 ```ts
-await client.deleteEmail('emails:abc123');
+await client.deleteEmail('EMAIL_ID');
 // { moved: "trash" } or { deleted: true }
 ```
 
 ---
 
 ### Inbox Rules & Folders
+
+*Requires a domain-scoped API key. Added in 0.4.0.*
 
 Rules sort received mail as it arrives, before it reaches the inbox. They run in priority order and the first enabled rule that matches decides. Mailboxes are given as a local part (`"support"`) or full address.
 
@@ -213,12 +229,18 @@ const folders = await client.listFolders('support');
 ```ts
 const clients = await client.createFolder({ mailbox: 'support', name: 'Clients' });
 await client.renameFolder(clients.id!, 'Key clients');
-await client.deleteFolder(clients.id!); // its mail returns to the inbox
+await client.deleteFolder(clients.id!);
+// { deleted: true, rulesDisabled: 1 }
 ```
+
+- If a folder with that name already exists, `createFolder` returns it with `created: false`.
+- `createFolder` and `renameFolder` do not return `total`; use `listFolders` for counts.
+- Deleting a folder moves its mail back to the inbox in the background, and turns off any rule that filed into it.
+- A mailbox can have up to 100 custom folders. Built-in folder names cannot be used.
 
 #### `client.listFolderEmails(folderKey, options?)`
 
-List any folder by key, including custom folders, `archive` and `blocked`.
+List any folder by key, including custom folders, `archive` and `blocked`. Without `mailbox` it lists the first mailbox; `limit` defaults to 50, up to 100.
 
 ```ts
 const mail = await client.listFolderEmails(clients.key, { mailbox: 'support', limit: 25 });
@@ -264,12 +286,19 @@ await client.updateRule(rule.id, { match: 'all' });
 await client.setRuleEnabled(rule.id, false);
 await client.reorderRules('support', [rule.id, otherRule.id]);
 await client.applyRule(rule.id);              // sort mail already in the inbox
-await client.deleteRule(rule.id);
+await client.deleteRule(rule.id);             // mail it already filed stays where it is
 ```
+
+- `updateRule` replaces the whole `conditions` or `actions` object when you pass one.
+- `reorderRules` puts any rules you leave out after the ones you list, in their current order.
+- `applyRule` returns `{ scanned, matched, continuing }`. On a large inbox the counts cover the first batch only, and `continuing: true` means the rest is being sorted in the background.
+- A mailbox can have up to 200 rules.
 
 #### `client.unsubscribe(emailId, options?)`
 
-One-click unsubscribe from a received email's mailing list. Uses only the `List-Unsubscribe` headers: the RFC 8058 one-click POST, or an email to the list's `mailto:` address. Links in the email body are never followed. Throws a `MailmarkError` with status 422 when the email has no usable header.
+One-click unsubscribe from a received email's mailing list. Uses only the `List-Unsubscribe` headers: the RFC 8058 one-click POST, or an email to the list's `mailto:` address. Links in the email body are never followed. Throws a `MailmarkError` with status 422 when the email has no usable header or the request to the list failed.
+
+This contacts the sender for real. Calling it again for the same email does not send a second request; the result then has `alreadyUnsubscribed: true`. With `block: true`, the sender's future mail goes to the Blocked folder.
 
 ```ts
 const result = await client.unsubscribe('EMAIL_ID', { block: true });
@@ -284,7 +313,7 @@ const result = await client.unsubscribe('EMAIL_ID', { block: true });
 
 #### `client.listContacts()`
 
-Returns all contacts for the authenticated user.
+Returns all contacts on your account, across all its domains.
 
 ```ts
 const contacts = await client.listContacts();
@@ -312,7 +341,7 @@ await client.createContact({
 Delete a contact by ID.
 
 ```ts
-await client.deleteContact('contacts:abc123');
+await client.deleteContact('CONTACT_ID');
 ```
 
 ---
@@ -354,12 +383,14 @@ const sequence = await client.createSequence({
 | `from` | `string` | Yes | Sender mailbox address |
 | `steps` | `SequenceStep[]` | Yes | Array of send_email and delay steps |
 
+The sequence is active as soon as it is created. The returned object has no `stats`; use `listSequences` for those.
+
 #### `client.pauseSequence(id)`
 
 Pause an active sequence.
 
 ```ts
-await client.pauseSequence('sequences:abc123');
+await client.pauseSequence('SEQUENCE_ID');
 ```
 
 #### `client.resumeSequence(id)`
@@ -367,24 +398,24 @@ await client.pauseSequence('sequences:abc123');
 Resume a paused sequence.
 
 ```ts
-await client.resumeSequence('sequences:abc123');
+await client.resumeSequence('SEQUENCE_ID');
 ```
 
 #### `client.deleteSequence(id)`
 
-Cancel a sequence and all active enrollments.
+Cancel a sequence and all active enrollments. The sequence is not removed: it stays in `listSequences` as `completed` and cannot be resumed. `cancelledEnrollments` counts every cancelled enrollment, including earlier ones.
 
 ```ts
-const result = await client.deleteSequence('sequences:abc123');
+const result = await client.deleteSequence('SEQUENCE_ID');
 // { id, status: "completed", cancelledEnrollments: 42 }
 ```
 
 #### `client.enrollContacts(sequenceId, options)`
 
-Enroll contacts into a sequence. Max 100 per request.
+Enroll contacts into an active sequence. Max 100 per request. Contacts already active in the sequence are counted in `skipped`. Throws a `400` if the sequence is paused or completed.
 
 ```ts
-const result = await client.enrollContacts('sequences:abc123', {
+const result = await client.enrollContacts('SEQUENCE_ID', {
   contacts: [
     { email: 'jane@example.com', mergeFields: { firstName: 'Jane', company: 'Acme' } },
     { email: 'bob@example.com', mergeFields: { firstName: 'Bob' } },
@@ -438,8 +469,18 @@ await client.send({
 | `subject` | `string` | Yes | Email subject line |
 | `html` | `string` | One of | HTML email body |
 | `text` | `string` | One of | Plain-text body (used when `html` is not provided) |
-| `type` | `"transactional" \| "campaign"` | No | Defaults to `"transactional"` |
+| `type` | `"transactional" \| "campaign"` | No | How to send. See below for what leaving it out means |
 | `scheduledAt` | `number` | No | Future Unix ms timestamp to schedule the send |
+
+**Choosing a `type`:**
+
+| `type` | Sends | People who unsubscribed |
+|--------|-------|-------------------------|
+| Left out | One email to all recipients | Not sent to |
+| `"transactional"` | One email to all recipients | **Sent to.** Use it only for email the person needs, such as a password reset or a receipt |
+| `"campaign"` | One email per recipient, with an unsubscribe footer | Not sent to |
+
+Addresses that hard bounced, reported spam or are on your suppression list are refused for every type.
 
 **Returns** `Promise<SendEmailResult>`:
 
@@ -449,7 +490,11 @@ await client.send({
 | `messageIds` | Present for campaign sends (one per recipient) |
 | `batchId` | Present for campaign sends |
 | `status` | `"queued"` or `"scheduled"` |
-| `recipients` | Present when some recipients were refused and the email went to the rest: `{ address, reason, code, message }` for each one it did not go to |
+| `recipients` | Present when some recipients were refused and the email went to the rest: `{ address, reason, code, message }` for each one it did not go to. Immediate sends only |
+| `blocked` | An earlier form of `recipients`: `{ email, reason, message }`. For scheduled campaigns, this is the field that lists refused recipients |
+| `stopped` | Present when a campaign ran out of quota part way: `{ code, message, notSent }`, where `notSent` lists the recipients it did not reach |
+
+Scheduled emails are checked again when they are due, so a recipient accepted now can still be refused then.
 
 ---
 
@@ -468,9 +513,11 @@ const health = await client.getDomainHealth();
 // Org-wide key -- returns an array of all domains
 const allHealth = await client.getDomainHealth();
 
-// Org-wide key -- filter to a specific domain
+// Org-wide key -- filter to a specific domain (still returns an array)
 const filtered = await client.getDomainHealth('yourdomain.com');
 ```
+
+Domain-scoped keys always get their own domain; the `domain` argument is ignored.
 
 **Response shape:**
 
@@ -485,10 +532,13 @@ const filtered = await client.getDomainHealth('yourdomain.com');
   dmarc: { valid: boolean };
   blacklisted: boolean;
   blacklistEntries: string[];  // e.g. ["zen.spamhaus.org"]
+  blacklistChecked?: string[]; // the blacklists that were checked
   bounceRate: number;       // percentage
   complaintRate: number;    // percentage
 }
 ```
+
+**Before the first health check has run**, a domain-scoped key gets only `{ domain, checkedAt: null, message }`, without `spf`, `dkim` or the other fields. An org-wide key gets every field, with `null` values. Check `checkedAt` before reading the rest.
 
 ---
 
@@ -504,7 +554,7 @@ Get warmup status for mailboxes -- ramp day, daily limits, health score, inbox p
 // All mailboxes on the domain (or all domains for org-wide keys)
 const warmups = await client.getWarmupStatus();
 
-// Filter to a specific mailbox
+// Filter to a specific mailbox (full address)
 const status = await client.getWarmupStatus('hello@yourdomain.com');
 ```
 
@@ -560,12 +610,15 @@ const domainStats = await client.getBounceStats({ domain: 'yourdomain.com', days
   period: { days: number; from: number; to: number };
   totalSent: number;
   delivered: number;
-  bounced: number;
-  failed: number;
-  bounceRate: number;     // percentage
-  complaintRate: number;  // percentage
+  bounced: number;        // soft bounces (temporary)
+  failed: number;         // hard bounces (permanent)
+  complained?: number;    // reported as spam
+  bounceRate: number;     // percentage: (bounced + failed) / totalSent
+  complaintRate: number;  // percentage: complained / totalSent
 }
 ```
+
+Org-wide keys get an array with one entry per domain, even when filtered with `domain`.
 
 ---
 
@@ -575,14 +628,14 @@ const domainStats = await client.getBounceStats({ domain: 'yourdomain.com', days
 
 #### `client.getSuppressions(options?)`
 
-Get the unsubscribe/suppression list with pagination.
+Get the people who unsubscribed from your domain, newest first. Addresses suppressed for a hard bounce or spam complaint are not in this list.
 
 ```ts
 // First page
 const page1 = await client.getSuppressions({ limit: 50 });
 
-// Next page (cursor-based)
-if (page1.hasMore) {
+// Next page (cursor-based). Org-wide keys get an array with one list per domain instead.
+if (!Array.isArray(page1) && page1.hasMore) {
   const lastItem = page1.items[page1.items.length - 1];
   const page2 = await client.getSuppressions({
     limit: 50,
@@ -632,11 +685,13 @@ const seqStats = await client.getCampaignStats({ type: 'sequence' });
 const batchStats = await client.getCampaignStats({ type: 'batch' });
 
 // Specific sequence
-const oneSeq = await client.getCampaignStats({ sequenceId: 'sequences:abc123' });
+const oneSeq = await client.getCampaignStats({ type: 'sequence', sequenceId: 'SEQUENCE_ID' });
 
 // Specific batch
-const oneBatch = await client.getCampaignStats({ batchId: 'batch-1715300000000' });
+const oneBatch = await client.getCampaignStats({ type: 'batch', batchId: 'batch-1715300000000' });
 ```
+
+Pass `type` along with an ID. `sequenceId` only filters `sequences` and `batchId` only filters `batches`, so without `type` the other list still comes back in full.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -677,11 +732,19 @@ const oneBatch = await client.getCampaignStats({ batchId: 'batch-1715300000000' 
       openRate: number;    // percentage
       clickRate: number;   // percentage
       replyRate: number;   // percentage
-      bounceRate: number;  // percentage
+      bounceRate: number;  // percentage, soft bounces only (hard bounces are in `failed`)
     };
   }];
+  batchWindow?: {          // only when older batches were left out
+    applied: boolean;
+    days: number;
+    from: number;
+    note: string;
+  };
 }
 ```
+
+On a domain with a lot of sent mail, `batches` covers recent batches only and `batchWindow` says how far back it goes. Older batches can still be fetched with `batchId`. If there is too much mail even for that, the call throws a `400`.
 
 ---
 
@@ -692,10 +755,11 @@ All API errors throw a `MailmarkError` with:
 - `.message` -- human-readable error description
 - `.status` -- HTTP status code
 - `.response` -- parsed response body
+- `.code` -- machine-readable code, such as `recipient_invalid`, `unauthorized` or `not_found`
+- `.recipients` -- for recipient errors, each failed address with its reason
+- `.requestId` -- for a server fault (500), the ID to give support, when there is one
 
-- `.code` - machine-readable code, such as `recipient_invalid` or `monthly_limit_reached`
-- `.recipients` - for recipient errors, each failed address with its reason
-- `.requestId` - for a server fault (500), the ID to give support
+Missing or invalid arguments, such as `send()` without a `subject`, throw a plain `Error` before any request is made.
 
 ```ts
 import { Mailmark, MailmarkError } from 'mailmark-sdk';
@@ -709,7 +773,7 @@ try {
 }
 ```
 
-Org-wide keys that attempt to call domain-scoped endpoints (e.g. `send`, `createMailbox`) will receive a `403` error.
+Org-wide keys that attempt to call domain-scoped endpoints (e.g. `send`, `listMailboxes`) will receive a `403` error.
 
 ### Recipient errors
 
@@ -718,8 +782,8 @@ When nothing is sent because of its recipients, `send()` throws a `MailmarkError
 | `code` | Meaning | Retry? |
 |--------|---------|--------|
 | `recipient_invalid` | No mailbox exists at the address, it is a disposable address, or it is not an address | No: fix the address |
-| `recipient_suppressed` | It hard bounced, reported spam, is on your suppression list, or unsubscribed | No |
-| `recipient_unverified` | Verification did not complete, or your policy blocks unconfirmed addresses | Yes, in a minute |
+| `recipient_suppressed` | It hard bounced, reported spam, is on your suppression list, or unsubscribed (unless you pass `type: "transactional"`) | No |
+| `recipient_unverified` | Verification did not complete, your verification limit is used up, or your policy blocks unconfirmed addresses | In a minute, if `reason` is `awaiting_verification` or `verifier_unavailable`. Otherwise no |
 | `recipient_blocked` | An account limit, such as the plan's contact limit | No |
 
 ```ts
@@ -736,7 +800,9 @@ try {
 
 With several recipients, refused addresses are dropped and the email goes to the rest; the result's `recipients` names the dropped ones. If a recipient of a transactional send is still being verified, nothing is sent.
 
-Other refusals: `429` `monthly_limit_reached` or `warming_limit_reached`, `503` `sending_paused`, `403` `sending_suspended`. A `500` is a fault on Mailmark's side and carries `.requestId`.
+Other refusals of an immediate send: `429` `monthly_limit_reached` or `warming_limit_reached`, `503` `sending_paused`, `403` `sending_suspended`. With `scheduledAt`, a used-up monthly limit or paused sending is reported as a `500` instead.
+
+Any other `500` is a fault on Mailmark's side.
 
 ---
 
